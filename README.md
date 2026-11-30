@@ -8,7 +8,7 @@ Antigravity CLI (`agy`).
 prland service 123
 ```
 
-1. **Review:** fetches the PR diff, leaves out lock and generated files, and
+1. **Review:** fetches the PR diff, leaves out lock, generated and unit test files, and
    asks the AI reviewer for a short colored report: verdict and risk level, highlight
    changes, risks tagged High / Medium / Low (each with the `path:line`, the
    code that causes it and a fix), and what to check before merging.
@@ -79,6 +79,8 @@ prland --help
 
 `--agent NAME[:MODEL]` picks the AI reviewer for one run.
 
+`--include-tests` includes unit test files in the AI review (excluded by default to save tokens).
+
 `--skip-review` skips the AI review and goes straight to approve, then
 merge (merge only for your own PR). It still shows merge readiness and asks
 once before merging, and still offers branch cleanup. No AI CLI is needed
@@ -101,6 +103,7 @@ offers to reuse the saved report instead of running the review again.
 | `PR_REVIEW_MAX_DIFF_BYTES` | `400000` | Ask before reviewing larger diffs |
 | `PR_REVIEW_PROTECTED` | `main master develop dev staging production release/* hotfix/* epic/*` | Branches never deleted |
 | `PR_REVIEW_EXCLUDE` | lock files, `*.min.js`, `dist/`, `build/`, … | Regex of paths left out of the review |
+| `PR_REVIEW_EXCLUDE_TESTS` | `tests/`, `__tests__/`, `*.test.*`, `*.spec.*`, `*_test.*`, `*Test.*`, … | Regex of unit test paths left out of the review by default |
 
 ## Safety
 

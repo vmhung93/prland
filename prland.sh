@@ -8,6 +8,7 @@
 #   prland --help
 #
 #   --skip-review         no AI review: approve, then merge (can go anywhere)
+#   --include-tests       include unit test files in the review (excluded by default)
 #   --agent NAME[:MODEL]  AI reviewer for this run: claude | agy (Antigravity)
 #
 # Requirements: git, gh (logged in: `gh auth login`), and the AI reviewer:
@@ -53,8 +54,10 @@ MAX_DIFF_BYTES="${PR_REVIEW_MAX_DIFF_BYTES:-400000}" # ~100k tokens
 # protect them (space-separated bash glob patterns).
 PROTECTED_PATTERNS="${PR_REVIEW_PROTECTED:-main master develop dev staging production release/* hotfix/* epic/*}"
 
-# Files left out of the diff sent to Claude (extended regex on the file path).
+# Files left out of the diff sent to the AI reviewer (extended regex on the file path).
 EXCLUDE_REGEX="${PR_REVIEW_EXCLUDE:-(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb|.*\.min\.(js|css)|.*\.snap|.*\.map)$|(^|/)(dist|build|target|generated|node_modules)/}"
+# Unit test files left out of the diff by default to save tokens (--include-tests to include).
+TEST_EXCLUDE_REGEX="${PR_REVIEW_EXCLUDE_TESTS:-(^|/)(__tests__|__mocks__|[Tt]ests?|specs?)/|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|\.(test|spec)\.[^/]+$|_(test|spec)\.[^/]+$|(Test|Tests|Spec|Specs)\.(java|kt|kts|scala|cs|php|swift|m|mm|cpp|cc|cxx)$}"
 
 # ----------------------------------------------------------------------------
 # Output helpers
@@ -200,12 +203,14 @@ parse_pr_url() {
 # Filters a unified diff on stdin; skipped paths are written to $1.
 filter_diff() {
   local skipped_file="$1"
-  # Regex goes through the environment: awk -v would eat the backslashes.
-  PAT="$EXCLUDE_REGEX" awk -v skipped="$skipped_file" '
-    BEGIN { pat = ENVIRON["PAT"] }
+  local test_pat=""
+  [[ "${INCLUDE_TESTS:-false}" == false ]] && test_pat="$TEST_EXCLUDE_REGEX"
+  # Regexes go through the environment: awk -v would eat the backslashes.
+  PAT="$EXCLUDE_REGEX" TEST_PAT="$test_pat" awk -v skipped="$skipped_file" '
+    BEGIN { pat = ENVIRON["PAT"]; tpat = ENVIRON["TEST_PAT"] }
     /^diff --git / {
       path = $NF; sub(/^b\//, "", path)
-      skip = (path ~ pat)
+      skip = (pat != "" && path ~ pat) || (tpat != "" && path ~ tpat)
       if (skip) print path > skipped
     }
     !skip { print }
@@ -428,17 +433,18 @@ main() {
       exit 0 ;;
     completion)
       # Usage: eval "$(prland completion)"   (add to ~/.bashrc)
-      echo 'complete -W "$(prland list-names 2>/dev/null) list --skip-review --agent" prland'
+      echo 'complete -W "$(prland list-names 2>/dev/null) list --skip-review --include-tests --agent" prland'
       exit 0 ;;
     list-names) config_names; exit 0 ;;
   esac
 
   # --- Flags (allowed anywhere among the arguments) ------------------------
-  SKIP_REVIEW=false; AGENT_FLAG=""
+  SKIP_REVIEW=false; INCLUDE_TESTS=false; AGENT_FLAG=""
   local -a args=()
   while (($#)); do
     case "$1" in
       --skip-review) SKIP_REVIEW=true ;;
+      --include-tests) INCLUDE_TESTS=true ;;
       --agent) [[ $# -ge 2 ]] || die "--agent needs a value: claude | agy[:model]"
                AGENT_FLAG="$2"; shift ;;
       --agent=*) AGENT_FLAG="${1#*=}" ;;
@@ -532,11 +538,20 @@ main() {
       SKIPPED_NOTE=""
       if [[ -s "$skipped_file" ]]; then
         info "Excluded from review: $(paste -sd ', ' "$skipped_file")"
-        SKIPPED_NOTE="(Generated/lock files excluded from the diff: $(paste -sd ', ' "$skipped_file"))"
+        if [[ "$INCLUDE_TESTS" == true ]]; then
+          SKIPPED_NOTE="(Generated/lock files excluded from the diff: $(paste -sd ', ' "$skipped_file"))"
+        else
+          SKIPPED_NOTE="(Generated/lock/test files excluded from the diff: $(paste -sd ', ' "$skipped_file"))"
+        fi
       fi
 
       local size; size=$(wc -c <"$diff_file")
-      [[ "$size" -gt 0 ]] || die "Diff is empty after filtering."
+      if [[ "$size" -eq 0 ]]; then
+        if [[ "$INCLUDE_TESTS" == false ]]; then
+          die "Diff is empty after filtering (use --include-tests to review test files)."
+        fi
+        die "Diff is empty after filtering."
+      fi
       if ((size > MAX_DIFF_BYTES)); then
         warn "Diff is large ($((size / 1024)) KB). The review may be slow or shallow."
         confirm "Continue anyway?" || exit 0
