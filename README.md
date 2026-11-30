@@ -10,7 +10,8 @@ prland service 123
 
 1. **Review:** fetches the PR diff, leaves out lock and generated files, and
    asks the AI reviewer for a short colored report: verdict and risk level, highlight
-   changes, risks (with the `path:line` and code that causes each), potential issues, suggestions, and what to check before merging.
+   changes, risks tagged High / Medium / Low (each with the `path:line`, the
+   code that causes it and a fix), and what to check before merging.
 2. **Merge readiness:** CI checks, merge conflicts, branch protection.
 3. **Decide:** approve and merge, just approve, or leave it for a reviewer.
 4. **Clean up:** offers to delete the merged branch (remote and local).

@@ -255,21 +255,20 @@ One line: Risk level **Low / Medium / High**, then a one-sentence summary of wha
 ## Risks
 Bullets on things that could break production, data, security, performance or
 backwards compatibility (e.g. DB migrations, API contract changes, auth/config
-changes, dependency upgrades, concurrency, N+1 queries, transaction boundaries).
-Each risk as: \`path:line\` — risk — why it matters, followed by the line(s) of
-code from the diff that cause it (at most 5 lines, copied verbatim without the
-leading +/-), in a fenced code block on its own lines right after the bullet.
-After the code block, add one line starting with "Fix:" (not a bullet) giving a
-short, concrete way to resolve the risk, based only on what the diff shows.
-Take line numbers from the hunk headers (new-file side; old-file side for
-removed lines). Write "None found" if there are none.
-
-## Potential issues
-Concrete bugs or code smells, each as: \`path:line\` — problem — why it matters.
-Write "None found" if there are none.
-
-## Suggestions
-Short, actionable improvements (tests to add, naming, simplifications).
+changes, dependency upgrades, concurrency, N+1 queries, transaction boundaries),
+and concrete bugs or code smells. Tag each one with its severity and order them
+from most to least severe:
+  **High** — will likely break production, lose data or open a security hole
+  **Medium** — can break in some cases, or is a real bug with limited impact
+  **Low** — code smell or minor issue
+Each risk as: **High|Medium|Low** \`path:line\` — risk — why it matters,
+followed by the line(s) of code from the diff that cause it (at most 5 lines,
+copied verbatim without the leading +/-), in a fenced code block on its own lines
+right after the bullet. After the code block, add one line starting with "Fix:"
+(not a bullet) giving a short, concrete way to resolve the risk, based only on
+what the diff shows. List each problem once. Take line numbers from the hunk
+headers (new-file side; old-file side for removed lines). Write "None found" if
+there are none.
 
 ## Before merging
 1-3 things the reviewer should check by hand, if any.
@@ -331,8 +330,9 @@ review_agy() {
 
 # Renders the Markdown report with per-section colors:
 #   Verdict (magenta), Highlight changes (cyan), Risks (red),
-#   Potential issues (yellow), Suggestions (blue), Before merging (green).
-# Risk level Low/Medium/High is green/yellow/red; `code` is cyan; **bold** is bold.
+#   Before merging (green). Older reports may also have Potential issues
+#   (yellow) and Suggestions (blue).
+# Risk level / severity Low/Medium/High is green/yellow/red; `code` is cyan; **bold** is bold.
 show_report() {
   local report="$1"
   if [[ -z "$RESET" ]]; then cat "$report"; return; fi  # not a terminal
