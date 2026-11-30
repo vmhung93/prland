@@ -1,14 +1,15 @@
 # prland
 
 Review, approve, merge and clean up a GitHub pull request from the terminal,
-with an AI review by [Claude Code](https://claude.com/claude-code).
+with an AI review by [Claude Code](https://claude.com/claude-code) or the
+Antigravity CLI (`agy`).
 
 ```
 prland service 123
 ```
 
 1. **Review:** fetches the PR diff, leaves out lock and generated files, and
-   asks Claude for a short colored report: verdict and risk level, highlight
+   asks the AI reviewer for a short colored report: verdict and risk level, highlight
    changes, risks (with the `path:line` and code that causes each), potential issues, suggestions, and what to check before merging.
 2. **Merge readiness:** CI checks, merge conflicts, branch protection.
 3. **Decide:** approve and merge, just approve, or leave it for a reviewer.
@@ -18,7 +19,8 @@ prland service 123
 
 - `bash`, `git`, `awk`
 - [`gh`](https://cli.github.com/), logged in: `gh auth login`
-- [`claude`](https://claude.com/claude-code) (Claude Code CLI)
+- The AI reviewer, logged in: [`claude`](https://claude.com/claude-code)
+  (Claude Code CLI, default) or `agy` (Antigravity CLI)
 
 ## Setup
 
@@ -45,9 +47,15 @@ eval "$(prland completion)"
 service=~/code/service
 order-service=~/code/order-service|squash
 admin=$HOME/admin-repo
+
+# AI reviewer for all repos: claude (default) | agy, with an optional :model
+agent=agy:gemini-4-hydrogen-high
 ```
 
 - Paths may start with `~`, `$HOME` or `${HOME}`.
+- `agent` is a setting, not a repo name. The reviewer is picked from
+  `--agent`, then `PR_REVIEW_AGENT`, then `agent=`, then `claude`. `antigravity`
+  is accepted as another name for `agy`. Run `agy models` to list its model IDs.
 - SSH and HTTPS `origin` remotes both work. The remote is only used to find
   `owner/repo`; every GitHub action goes through `gh`.
 
@@ -60,20 +68,24 @@ The config is read from the first of these that exists:
 ## Usage
 
 ```bash
-prland [--skip-review] <repo_name> <pr_number|pr_url>
-prland [--skip-review] <pr_url>   # no config needed; skips local branch cleanup
+prland [options] <repo_name> <pr_number|pr_url>
+prland [options] <pr_url>         # no config needed; skips local branch cleanup
+prland --agent agy service 123    # use Antigravity for this run
+prland --agent claude:opus service 123
 prland list                       # show configured repos
 prland --help
 ```
 
-`--skip-review` skips the Claude review and goes straight to approve, then
+`--agent NAME[:MODEL]` picks the AI reviewer for one run.
+
+`--skip-review` skips the AI review and goes straight to approve, then
 merge (merge only for your own PR). It still shows merge readiness and asks
-once before merging, and still offers branch cleanup. `claude` isn't needed
+once before merging, and still offers branch cleanup. No AI CLI is needed
 in this mode.
 
-Reports are saved as `reports/<owner>_<repo>/<pr>-<sha>.md` next to the
-script. If you run prland again on the same commit, it offers to reuse the
-saved report instead of calling Claude again.
+Reports are saved as `reports/<owner>_<repo>/<pr>-<sha>-<agent>.md` next to
+the script. If you run prland again on the same commit with the same agent, it
+offers to reuse the saved report instead of running the review again.
 
 ## Environment variables
 
@@ -82,16 +94,25 @@ saved report instead of calling Claude again.
 | `PR_REVIEW_CONFIG` | see above | Config file path |
 | `PR_REVIEW_REPORT_DIR` | `reports/` next to the script | Where reports are saved |
 | `PR_REVIEW_MERGE_METHOD` | `merge` | Default merge method |
-| `PR_REVIEW_MODEL` | Claude Code default | Model passed to `claude --model` |
+| `PR_REVIEW_AGENT` | `agent=` in config, else `claude` | AI reviewer: `claude` \| `agy`, optional `:model` |
+| `PR_REVIEW_CLAUDE_MODEL` | `PR_REVIEW_MODEL`, else Claude Code default | Model passed to `claude --model` |
+| `PR_REVIEW_AGY_MODEL` | Antigravity default | Model passed to `agy --model` |
 | `PR_REVIEW_MAX_DIFF_BYTES` | `400000` | Ask before reviewing larger diffs |
 | `PR_REVIEW_PROTECTED` | `main master develop dev staging production release/* hotfix/* epic/*` | Branches never deleted |
 | `PR_REVIEW_EXCLUDE` | lock files, `*.min.js`, `dist/`, `build/`, … | Regex of paths left out of the review |
 
 ## Safety
 
-- Claude runs in an empty temp folder with all tools disabled. It only sees
-  the diff and cannot touch your repo or GitHub; the script itself does every
-  approve, merge and delete.
+- The AI reviewer runs in an empty temp folder and only sees the diff. It
+  cannot touch your repo or GitHub; the script itself does every approve,
+  merge and delete.
+  - `claude` gets the diff on stdin with all tools disabled.
+  - `agy -p` ignores stdin, so the diff goes in `pr.diff` in that folder. It
+    runs in plan mode, and its only permission is reading that one file
+    (headless `agy` denies everything else). prland never passes
+    `--dangerously-skip-permissions`.
+- Output without a `## Verdict` section (for example an `agy` error, which
+  can still exit 0) is shown as an error and not saved.
 - The PR title, description and diff are marked as untrusted in the prompt.
 - Merging and branch deletion always ask first. Branches that are protected on
   GitHub, match `PR_REVIEW_PROTECTED`, are on a fork, or are the base of other
