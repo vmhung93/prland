@@ -420,6 +420,21 @@ show_report() {
   ' "$report"
 }
 
+# Re-fetches mutable PR state (head SHA, state, mergeability) and aborts if the
+# PR was closed/merged or new commits were pushed since PR_SHA was recorded.
+refresh_pr_state() {
+  local sep=$'\x1f' latest latest_sha latest_state
+  latest="$(gh pr view "$PR_NUMBER" -R "$REPO_SLUG" \
+    --json headRefOid,state,mergeable,mergeStateStatus \
+    --jq '[.headRefOid, .state, .mergeable, .mergeStateStatus] | map(tostring) | join("\u001f")')" \
+    || die "Could not refresh PR #$PR_NUMBER state from $REPO_SLUG."
+  IFS="$sep" read -r latest_sha latest_state PR_MERGEABLE PR_MERGE_STATE <<<"$latest"
+  [[ "$latest_state" == "OPEN" ]] || die "PR is now $latest_state, nothing to do."
+  if [[ "$latest_sha" != "$PR_SHA" ]]; then
+    die "New commits were pushed (${PR_SHA:0:7} -> ${latest_sha:0:7}). Re-run prland on the latest commit."
+  fi
+}
+
 # ----------------------------------------------------------------------------
 # Main
 # ----------------------------------------------------------------------------
@@ -473,7 +488,8 @@ main() {
     local entry
     entry="$(config_lookup "$1")" || die "Repo '$1' is not in $CONFIG_FILE. Configured: $(config_names | tr '\n' ' ')"
     REPO_DIR="${entry%%|*}"; MERGE_METHOD="${entry#*|}"
-    [[ -d "$REPO_DIR/.git" ]] || die "Not a git repo: $REPO_DIR"
+    [[ -e "$REPO_DIR/.git" ]] && git -C "$REPO_DIR" rev-parse --git-dir >/dev/null 2>&1 \
+      || die "Not a git repo: $REPO_DIR"
     local remote
     remote="$(git -C "$REPO_DIR" remote get-url origin)" || die "No 'origin' remote in $REPO_DIR"
     REPO_SLUG="$(parse_remote "$remote")" || die "Cannot parse GitHub repo from remote: $remote"
@@ -518,13 +534,18 @@ main() {
     warn "Skipping the AI review (--skip-review)."
   else
     local slug_dir="${REPO_SLUG//\//_}"
-    local report="$REPORT_DIR/$slug_dir/${PR_NUMBER}-${PR_SHA:0:7}-${AGENT}.md"
+    local report_tag="$AGENT"
+    if [[ -n "$AGENT_MODEL" ]]; then
+      report_tag+="-${AGENT_MODEL//[^a-zA-Z0-9._-]/_}"
+    fi
+    [[ "$INCLUDE_TESTS" == true ]] && report_tag+="-tests"
+    local report="$REPORT_DIR/$slug_dir/${PR_NUMBER}-${PR_SHA:0:7}-${report_tag}.md"
     mkdir -p "$(dirname "$report")"
 
     local reuse=false
     if [[ -s "$report" ]]; then
       info "A review for this exact commit (${PR_SHA:0:7}) already exists."
-      confirm "Reuse $AGENT_LABEL's saved review instead of running it again?" && reuse=true
+      confirm "Reuse $AGENT_LABEL${AGENT_MODEL:+ ($AGENT_MODEL)}'s saved review instead of running it again?" && reuse=true
     fi
 
     if [[ "$reuse" == false ]]; then
@@ -567,6 +588,9 @@ main() {
   fi
 
   # --- Merge readiness ------------------------------------------------------
+  if [[ "$SKIP_REVIEW" == false || "$PR_MERGEABLE" == "UNKNOWN" ]]; then
+    refresh_pr_state
+  fi
   title "Merge readiness"
   local checks_rc=0 checks_out
   checks_out="$(gh pr checks "$PR_NUMBER" -R "$REPO_SLUG" 2>&1)" || checks_rc=$?
@@ -609,6 +633,7 @@ main() {
   case "$choice" in
     2|3)
       if [[ "$choice" == 2 && "$own_pr" == false ]]; then
+        refresh_pr_state
         gh pr review "$PR_NUMBER" -R "$REPO_SLUG" --approve && ok "Approved PR #$PR_NUMBER."
       else
         info "Left PR #$PR_NUMBER as is."
@@ -616,23 +641,34 @@ main() {
       exit 0 ;;
   esac
 
+  local action_label="merge" prompt_label="Merge now?"
+  if [[ "$own_pr" == false ]]; then
+    action_label="approve and merge"
+    prompt_label="Approve and merge now?"
+  fi
+
+  printf '\n%s\n' "${BOLD}Ready to ${action_label} PR #$PR_NUMBER${RESET} · $PR_TITLE"
+  printf '  %s %s\n' "${DIM}from  ${RESET}" "${CYAN}$PR_HEAD${RESET}"
+  printf '  %s %s\n' "${DIM}into  ${RESET}" "${GREEN}$PR_BASE${RESET}"
+  printf '  %s %s\n' "${DIM}method${RESET}" "$MERGE_METHOD"
+  if ! confirm "$prompt_label"; then
+    info "Aborted; PR #$PR_NUMBER left as is."
+    exit 0
+  fi
+
+  refresh_pr_state
+
   if [[ "$own_pr" == false ]]; then
     gh pr review "$PR_NUMBER" -R "$REPO_SLUG" --approve || die "Approval failed."
     ok "Approved PR #$PR_NUMBER."
   fi
 
-  printf '\n%s\n' "${BOLD}Ready to merge PR #$PR_NUMBER${RESET} · $PR_TITLE"
-  printf '  %s %s\n' "${DIM}from  ${RESET}" "${CYAN}$PR_HEAD${RESET}"
-  printf '  %s %s\n' "${DIM}into  ${RESET}" "${GREEN}$PR_BASE${RESET}"
-  printf '  %s %s\n' "${DIM}method${RESET}" "$MERGE_METHOD"
-  confirm "Merge now?" || { info "Not merged."; exit 0; }
-
   local merge_out
-  if ! merge_out=$(gh pr merge "$PR_NUMBER" -R "$REPO_SLUG" "--$MERGE_METHOD" 2>&1); then
+  if ! merge_out=$(gh pr merge "$PR_NUMBER" -R "$REPO_SLUG" "--$MERGE_METHOD" --match-head-commit "$PR_SHA" 2>&1); then
     [[ -n "$merge_out" ]] && printf '%s\n' "$merge_out" >&2
     err "Merge failed (see message above)."
     if confirm "Enable auto-merge so GitHub merges it once requirements pass?"; then
-      gh pr merge "$PR_NUMBER" -R "$REPO_SLUG" "--$MERGE_METHOD" --auto \
+      gh pr merge "$PR_NUMBER" -R "$REPO_SLUG" "--$MERGE_METHOD" --match-head-commit "$PR_SHA" --auto \
         && ok "Auto-merge enabled. Run this script again later to delete the branch."
     fi
     exit 1

@@ -83,12 +83,13 @@ prland --help
 
 `--skip-review` skips the AI review and goes straight to approve, then
 merge (merge only for your own PR). It still shows merge readiness and asks
-once before merging, and still offers branch cleanup. No AI CLI is needed
-in this mode.
+once before approving and merging, and still offers branch cleanup. No AI CLI is
+needed in this mode.
 
-Reports are saved as `reports/<owner>_<repo>/<pr>-<sha>-<agent>.md` next to
-the script. If you run prland again on the same commit with the same agent, it
-offers to reuse the saved report instead of running the review again.
+Reports are saved as `reports/<owner>_<repo>/<pr>-<sha>-<agent>[-<model>][-tests].md`
+next to the script. If you run prland again on the same commit with the same
+agent, model, and `--include-tests` setting, it offers to reuse the saved report
+instead of running the review again.
 
 ## Environment variables
 
@@ -118,7 +119,8 @@ offers to reuse the saved report instead of running the review again.
 - Output without a `## Verdict` section (for example an `agy` error, which
   can still exit 0) is shown as an error and not saved.
 - The PR title, description and diff are marked as untrusted in the prompt.
-- Merging and branch deletion always ask first. Branches that are protected on
-  GitHub, match `PR_REVIEW_PROTECTED`, are on a fork, or are the base of other
-  open PRs are never deleted.
+- Merging and branch deletion always ask first, and prland verifies that the PR
+  head commit has not changed before approving or merging (`--match-head-commit`).
+  Branches that are protected on GitHub, match `PR_REVIEW_PROTECTED`, are on a
+  fork, or are the base of other open PRs are never deleted.
 - You cannot approve your own PR, so prland only offers to merge it.
