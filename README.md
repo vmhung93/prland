@@ -16,6 +16,67 @@ prland service 123
 3. **Decide:** approve and merge, just approve, or leave it for a reviewer.
 4. **Clean up:** offers to delete the merged branch (remote and local).
 
+```mermaid
+flowchart TD
+    Start(["prland [options] repo pr# / url"])
+
+    subgraph S1["1. Resolve & Fetch"]
+        Resolve["Parse repos.conf or PR URL"]
+        Fetch["gh pr view: metadata & description"]
+        Open{"PR OPEN?"}
+        ExitClosed(["Exit"])
+        Resolve --> Fetch --> Open
+        Open -->|No| ExitClosed
+    end
+
+    subgraph S2["2. Sandboxed AI Review"]
+        Skip{"--skip-review?"}
+        Cache{"Cached report exists?"}
+        Reuse["Reuse saved report"]
+        Diff["gh pr diff & filter lock/generated/test files"]
+        Sandbox["Empty temp dir: claude (no tools) or agy (plan mode, read-only pr.diff)"]
+        Validate["Validate ## Verdict, save & render report"]
+        Skip -->|No| Cache
+        Cache -->|Reuse| Reuse
+        Cache -->|Run review| Diff --> Sandbox --> Validate
+    end
+
+    subgraph S3["3. Readiness, Approve & Merge"]
+        Refresh["Refresh PR state (headRefOid, mergeable) — abort if new commits pushed"]
+        Checks["Show CI checks, merge conflicts & branch protection"]
+        Decide{"Action?"}
+        ExitLeave(["Leave PR as is"])
+        ApproveOnly["Verify SHA & gh pr review --approve"]
+        Confirm{"Confirm approve & merge?"}
+        ApproveMerge["Verify SHA, approve (if not own PR) & gh pr merge --match-head-commit"]
+        MergeOK{"Merged?"}
+        AutoMerge["Offer gh pr merge --auto"]
+        Refresh --> Checks --> Decide
+        Decide -->|Leave| ExitLeave
+        Decide -->|Just approve| ApproveOnly
+        Decide -->|Approve & merge| Confirm
+        Confirm -->|No| ExitLeave
+        Confirm -->|Yes| ApproveMerge --> MergeOK
+        MergeOK -->|No| AutoMerge
+    end
+
+    subgraph S4["4. Guarded Branch Cleanup"]
+        Guards{"Fork, protected, or base of open PRs?"}
+        KeepBranch(["Keep branch"])
+        DelRemote["Confirm & delete remote branch (gh api DELETE)"]
+        DelLocal["Confirm & delete local branch (git branch -D, if not checked out)"]
+        Guards -->|Yes| KeepBranch
+        Guards -->|No| DelRemote --> DelLocal
+    end
+
+    Start --> Resolve
+    Open -->|Yes| Skip
+    Skip -->|Yes| Refresh
+    Reuse --> Refresh
+    Validate --> Refresh
+    MergeOK -->|Yes| Guards
+```
+
 ## Requirements
 
 - `bash`, `git`, `awk`
