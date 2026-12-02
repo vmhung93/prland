@@ -558,11 +558,17 @@ main() {
 
       SKIPPED_NOTE=""
       if [[ -s "$skipped_file" ]]; then
-        info "Excluded from review: $(paste -sd ', ' "$skipped_file")"
+        local skipped_count skipped_csv skipped_path
+        skipped_count="$(wc -l <"$skipped_file" | tr -d ' ')"
+        info "Excluded from review ($skipped_count):"
+        while IFS= read -r skipped_path || [[ -n "$skipped_path" ]]; do
+          printf '  %s %s\n' "${DIM}-${RESET}" "$skipped_path"
+        done <"$skipped_file"
+        skipped_csv="$(awk 'NR > 1 { printf ", " } { printf "%s", $0 }' "$skipped_file")"
         if [[ "$INCLUDE_TESTS" == true ]]; then
-          SKIPPED_NOTE="(Generated/lock files excluded from the diff: $(paste -sd ', ' "$skipped_file"))"
+          SKIPPED_NOTE="(Generated/lock files excluded from the diff: $skipped_csv)"
         else
-          SKIPPED_NOTE="(Generated/lock/test files excluded from the diff: $(paste -sd ', ' "$skipped_file"))"
+          SKIPPED_NOTE="(Generated/lock/test files excluded from the diff: $skipped_csv)"
         fi
       fi
 
