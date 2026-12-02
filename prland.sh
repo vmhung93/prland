@@ -435,6 +435,15 @@ refresh_pr_state() {
   fi
 }
 
+approve_pr() {
+  local approve_out
+  if ! approve_out=$(gh pr review "$PR_NUMBER" -R "$REPO_SLUG" --approve 2>&1); then
+    [[ -n "$approve_out" ]] && printf '%s\n' "$approve_out" >&2
+    die "Approval failed."
+  fi
+  ok "Approved PR #$PR_NUMBER."
+}
+
 # ----------------------------------------------------------------------------
 # Main
 # ----------------------------------------------------------------------------
@@ -640,7 +649,7 @@ main() {
     2|3)
       if [[ "$choice" == 2 && "$own_pr" == false ]]; then
         refresh_pr_state
-        gh pr review "$PR_NUMBER" -R "$REPO_SLUG" --approve && ok "Approved PR #$PR_NUMBER."
+        approve_pr
       else
         info "Left PR #$PR_NUMBER as is."
       fi
@@ -665,8 +674,7 @@ main() {
   refresh_pr_state
 
   if [[ "$own_pr" == false ]]; then
-    gh pr review "$PR_NUMBER" -R "$REPO_SLUG" --approve || die "Approval failed."
-    ok "Approved PR #$PR_NUMBER."
+    approve_pr
   fi
 
   local merge_out
