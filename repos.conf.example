@@ -15,3 +15,7 @@ repo_4=${HOME}/code/repo_4|squash
 # AI reviewer for all repos (optional): claude (default) | agy, plus :model
 # Override per run with --agent, or with PR_REVIEW_AGENT.
 # agent=agy:gemini-4-hydrogen-high
+
+# Optional comment posted automatically after merging someone else's PR.
+# Supports {author} placeholder. Leave unset/empty to disable.
+# merge_comment=Thanks bro

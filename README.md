@@ -8,13 +8,13 @@ Antigravity CLI (`agy`).
 prland service 123
 ```
 
-1. **Review:** fetches the PR diff, leaves out lock, generated and unit test files, and
+1. **Review:** fetches the PR diff, leaves out lock, generated, binary and unit test files, and
    asks the AI reviewer for a short colored report: verdict and risk level, highlight
-   changes, risks tagged High / Medium / Low (each with the `path:line`, the
+   changes, risks (including security checks) tagged High / Medium / Low (each with the `path:line`, the
    code that causes it and a fix), and what to check before merging.
-2. **Merge readiness:** CI checks, merge conflicts, branch protection.
-3. **Decide:** approve and merge, just approve, or leave it for a reviewer.
-4. **Clean up:** offers to delete the merged branch (remote and local).
+2. **Merge readiness:** CI checks, merge conflicts, branch protection, existing reviews, and unresolved threads.
+3. **Decide:** approve and merge, just approve, or leave it for a reviewer (with optional configurable post-merge comment).
+4. **Clean up:** automatically deletes the merged remote branch when unprotected (unless `--keep-branch` is passed), and offers to delete the local branch.
 
 ## Requirements
 
@@ -51,10 +51,13 @@ admin=$HOME/admin-repo
 
 # AI reviewer for all repos: claude (default) | agy, with an optional :model
 agent=agy:gemini-4-hydrogen-high
+
+# Optional comment posted after merging someone else's PR (supports {author})
+merge_comment=Thanks bro
 ```
 
 - Paths may start with `~`, `$HOME` or `${HOME}`.
-- `agent` is a setting, not a repo name. The reviewer is picked from
+- `agent` and `merge_comment` are global settings, not repo names. The reviewer is picked from
   `--agent`, then `PR_REVIEW_AGENT`, then `agent=`, then `claude`. `antigravity`
   is accepted as another name for `agy`. Run `agy models` to list its model IDs.
 - SSH and HTTPS `origin` remotes both work. The remote is only used to find
@@ -70,7 +73,8 @@ The config is read from the first of these that exists:
 
 ```bash
 prland [options] <repo_name> <pr_number|pr_url>
-prland [options] <pr_url>         # no config needed; skips local branch cleanup
+prland [options] <pr_url>         # matches configured repo by remote, else skips local cleanup
+prland [options] inbox [--all]    # pick from open PRs requesting your review
 prland --agent agy service 123    # use Antigravity for this run
 prland --agent claude:opus service 123
 prland list                       # show configured repos
@@ -81,9 +85,11 @@ prland --help
 
 `--include-tests` includes unit test files in the AI review (excluded by default to save tokens).
 
+`--keep-branch` skips deleting the remote source branch after merging.
+
 `--skip-review` skips the AI review and goes straight to approve, then
 merge (merge only for your own PR). It still shows merge readiness and asks
-once before approving and merging, and still offers branch cleanup. No AI CLI is
+once before approving and merging, and still runs branch cleanup. No AI CLI is
 needed in this mode.
 
 Reports are saved as `reports/<owner>_<repo>/<pr>-<sha>-<agent>[-<model>][-tests].md`
@@ -98,6 +104,7 @@ instead of running the review again.
 | `PR_REVIEW_CONFIG` | see above | Config file path |
 | `PR_REVIEW_REPORT_DIR` | `reports/` next to the script | Where reports are saved |
 | `PR_REVIEW_MERGE_METHOD` | `merge` | Default merge method |
+| `PR_REVIEW_MERGE_COMMENT` | `merge_comment=` in config, else empty | Comment posted after merging others' PRs (supports `{author}`) |
 | `PR_REVIEW_AGENT` | `agent=` in config, else `claude` | AI reviewer: `claude` \| `agy`, optional `:model` |
 | `PR_REVIEW_CLAUDE_MODEL` | `PR_REVIEW_MODEL`, else Claude Code default | Model passed to `claude --model` |
 | `PR_REVIEW_AGY_MODEL` | Antigravity default | Model passed to `agy --model` |
@@ -119,8 +126,9 @@ instead of running the review again.
 - Output without a `## Verdict` section (for example an `agy` error, which
   can still exit 0) is shown as an error and not saved.
 - The PR title, description and diff are marked as untrusted in the prompt.
-- Merging and branch deletion always ask first, and prland verifies that the PR
+- Merging always asks first (and marking a draft PR ready asks first), and prland verifies that the PR
   head commit has not changed before approving or merging (`--match-head-commit`).
-  Branches that are protected on GitHub, match `PR_REVIEW_PROTECTED`, are on a
+  After merging, unprotected remote source branches are deleted by default (pass `--keep-branch` to keep them),
+  while branches that are protected on GitHub, fail protection/dependency checks, match `PR_REVIEW_PROTECTED`, are on a
   fork, or are the base of other open PRs are never deleted.
 - You cannot approve your own PR, so prland only offers to merge it.
