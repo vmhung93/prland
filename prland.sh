@@ -1019,7 +1019,7 @@ run_inbox() {
     options+=("${CYAN}${r_pad}${RESET}  ${BOLD}${n_pad}${RESET}  ${DIM}${a_pad}  ${d_plain}${RESET}  ${title_part}")
   done
 
-  options+=("Quit")
+  options+=("Exit")
   local choice
   choice="$(choose "Select a PR to review:" "${options[@]}")"
   if ((choice == ${#options[@]})); then
@@ -1325,7 +1325,7 @@ main() {
 
   local delete_note="auto-delete branch"
   [[ "$KEEP_BRANCH" == true ]] && delete_note="keep branch"
-  info "Merge method: ${BOLD}$MERGE_METHOD${RESET} ${DIM}($delete_note)${RESET}"
+  info "${CYAN}${PR_HEAD}${RESET} ${DIM}→${RESET} ${GREEN}${PR_BASE}${RESET}  ${DIM}•${RESET}  method: ${BOLD}${MERGE_METHOD}${RESET} ${DIM}(${delete_note})${RESET}"
 
   local me; me="$(cat "$readiness_dir/me.out")"
   local own_pr=false
@@ -1336,14 +1336,30 @@ main() {
   if [[ "$SKIP_REVIEW" == true ]]; then
     # Straight to approve + merge (merge only for your own PR).
     [[ "$own_pr" == true ]] && warn "This is your own PR — merging without approval."
+    [[ "$PR_DRAFT" == "true" ]] && warn "PR #$PR_NUMBER is a draft."
+
+    local action_label="merge"
+    if [[ "$own_pr" == false ]]; then
+      action_label="approve and merge"
+    fi
     if [[ "$PR_DRAFT" == "true" ]]; then
-      if ! confirm "PR #$PR_NUMBER is a draft. Mark it ready for review and continue?"; then
-        rail_end_warn "Left PR #$PR_NUMBER as is."
-        exit 0
+      if [[ "$own_pr" == true ]]; then
+        action_label="mark ready and merge"
+      else
+        action_label="mark ready, ${action_label}"
       fi
+    fi
+    local prompt_label="${action_label^} now?"
+
+    rail_note "Ready to ${action_label} PR #$PR_NUMBER · $PR_TITLE"
+    rail_line "${CYAN}${PR_HEAD}${RESET} ${DIM}→${RESET} ${GREEN}${PR_BASE}${RESET}  ${DIM}•${RESET}  method: ${BOLD}${MERGE_METHOD}${RESET}"
+    if ! confirm "$prompt_label"; then
+      rail_end_warn "Aborted; PR #$PR_NUMBER left as is."
+      exit 0
     fi
   else
     [[ "$own_pr" == true ]] && warn "This is your own PR — GitHub does not let you approve it."
+    [[ "$PR_DRAFT" == "true" ]] && warn "PR #$PR_NUMBER is a draft."
     if [[ "$own_pr" == true ]]; then
       local merge_opt="Merge this PR (no approval)"
       [[ "$PR_DRAFT" == "true" ]] && merge_opt="Mark ready and merge this PR (no approval)"
@@ -1360,22 +1376,6 @@ main() {
         3) rail_end_warn "Left PR #$PR_NUMBER as is."; exit 0 ;;
       esac
     fi
-  fi
-
-  local action_label="merge" prompt_label="Merge now?"
-  if [[ "$own_pr" == false ]]; then
-    action_label="approve and merge"
-  fi
-  if [[ "$PR_DRAFT" == "true" ]]; then
-    action_label="mark ready, ${action_label}"
-  fi
-  prompt_label="${action_label^} now?"
-
-  rail_note "Ready to ${action_label} PR #$PR_NUMBER · $PR_TITLE"
-  rail_line "${CYAN}${PR_HEAD}${RESET} ${DIM}→${RESET} ${GREEN}${PR_BASE}${RESET}  ${DIM}•${RESET}  method: ${BOLD}${MERGE_METHOD}${RESET}"
-  if ! confirm "$prompt_label"; then
-    rail_end_warn "Aborted; PR #$PR_NUMBER left as is."
-    exit 0
   fi
 
   refresh_pr_state
