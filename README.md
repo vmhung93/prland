@@ -10,10 +10,11 @@ prland service 123
 
 1. **Review:** fetches the PR diff, leaves out lock, generated, binary and unit test files, pulls
    existing PR review threads, review summaries and conversation comments (such as feedback from other
-   AI code reviewers) as context to cross-check against the diff, and asks the AI reviewer for a short
-   colored report: verdict and risk level, highlight changes, risks (including security checks) tagged
-   High / Medium / Low (each with the `path:line`, the code that causes it and a fix), and what to
-   check before merging.
+   AI code reviewers, newest first, filtering noisy CI/deploy bots) as context to cross-check against
+   the diff, and asks the AI reviewer for a short colored report: verdict and risk level, highlight
+   changes, risks (including security checks) tagged High / Medium / Low (each with the `path:line`,
+   the code that causes it, a fix, and `(also flagged by @...)` when corroborated), and what to check
+   before merging.
 2. **Merge readiness:** CI checks, merge conflicts, branch protection, existing reviews, and unresolved threads.
 3. **Decide:** approve and merge, just approve, or leave it for a reviewer (with optional configurable post-merge comment).
 4. **Clean up:** automatically deletes the merged remote branch when unprotected (unless `--keep-branch` is passed), and offers to delete the local branch.
@@ -56,10 +57,13 @@ agent=agy:gemini-4-hydrogen-high
 
 # Optional comment posted after merging someone else's PR (supports {author})
 merge_comment=Thanks bro
+
+# Bots ignored when pulling PR comments (default: deploy/dep bots; set empty to disable)
+ignore_bots=vercel,netlify,codecov,coveralls,dependabot,renovate
 ```
 
 - Paths may start with `~`, `$HOME` or `${HOME}`.
-- `agent` and `merge_comment` are global settings, not repo names. The reviewer is picked from
+- `agent`, `merge_comment` and `ignore_bots` are global settings, not repo names. The reviewer is picked from
   `--agent`, then `PR_REVIEW_AGENT`, then `agent=`, then `claude`. `antigravity`
   is accepted as another name for `agy`. Run `agy models` to list its model IDs.
 - SSH and HTTPS `origin` remotes both work. The remote is only used to find
@@ -114,6 +118,7 @@ the saved report instead of running the review again.
 | `PR_REVIEW_AGY_MODEL` | Antigravity default | Model passed to `agy --model` |
 | `PR_REVIEW_MAX_DIFF_BYTES` | `400000` | Ask before reviewing larger diffs |
 | `PR_REVIEW_MAX_COMMENTS_BYTES` | `16000` | Max size of existing PR comments/reviews included in the AI review context |
+| `PR_REVIEW_IGNORE_BOTS` | `ignore_bots=` in config, else `vercel netlify codecov coveralls dependabot renovate` | Bots ignored when pulling PR comments; set empty to disable |
 | `PR_REVIEW_PROTECTED` | `main master develop dev staging production release/* hotfix/* epic/*` | Branches never deleted |
 | `PR_REVIEW_EXCLUDE` | lock files, `*.min.js`, `dist/`, `build/`, … | Regex of paths left out of the review |
 | `PR_REVIEW_EXCLUDE_TESTS` | `tests/`, `__tests__/`, `*.test.*`, `*.spec.*`, `*_test.*`, `*Test.*`, … | Regex of unit test paths left out of the review by default |

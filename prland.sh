@@ -26,6 +26,7 @@
 #   repo_3=$HOME/repo_3                  (leading ~, $HOME or ${HOME} expand)
 #   agent=agy:gemini-4-hydrogen-high     reviewer for all repos (default: claude)
 #   merge_comment=Thanks bro             comment posted after merging others' PRs
+#   ignore_bots=vercel,codecov           bots ignored in PR comments (default: deploy/dep bots)
 #
 # Reviewer choice: --agent, else PR_REVIEW_AGENT, else agent= in the config.
 #
@@ -55,6 +56,8 @@ CLAUDE_MODEL="${PR_REVIEW_CLAUDE_MODEL:-${PR_REVIEW_MODEL:-}}"
 AGY_MODEL="${PR_REVIEW_AGY_MODEL:-}"                # see: agy models
 MAX_DIFF_BYTES="${PR_REVIEW_MAX_DIFF_BYTES:-400000}" # ~100k tokens
 MAX_COMMENTS_BYTES="${PR_REVIEW_MAX_COMMENTS_BYTES:-16000}"
+DEFAULT_IGNORE_BOTS="vercel netlify codecov coveralls dependabot renovate"
+IGNORE_BOTS="${PR_REVIEW_IGNORE_BOTS-$DEFAULT_IGNORE_BOTS}"
 
 # Temp resources cleaned up on EXIT / INT / TERM.
 TMP_DIR=""
@@ -485,11 +488,11 @@ config_lookup() {
 config_names() {
   [[ -f "$CONFIG_FILE" ]] || return 0
   grep -Ev '^[[:space:]]*(#|$)' "$CONFIG_FILE" | cut -d= -f1 | sed 's/[[:space:]]//g' \
-    | grep -Ev '^$|^(agent|merge_comment)$' || true
+    | grep -Ev '^$|^(agent|merge_comment|ignore_bots)$' || true
 }
 
 # Config keys that are global settings, not repo names.
-is_setting_key() { [[ "$1" == agent || "$1" == merge_comment ]]; }
+is_setting_key() { [[ "$1" == agent || "$1" == merge_comment || "$1" == ignore_bots ]]; }
 
 # Prints the value of a global setting line (e.g. agent=agy) from the config.
 config_setting() {
@@ -536,6 +539,19 @@ config_lookup_by_slug() {
 resolve_merge_comment() {
   if [[ -z "${PR_REVIEW_MERGE_COMMENT+x}" ]]; then
     MERGE_COMMENT="$(config_setting merge_comment || true)"
+  fi
+}
+
+resolve_ignore_bots() {
+  if [[ -n "${PR_REVIEW_IGNORE_BOTS+x}" ]]; then
+    IGNORE_BOTS="$PR_REVIEW_IGNORE_BOTS"
+  else
+    local cfg_val
+    if cfg_val="$(config_setting ignore_bots)"; then
+      IGNORE_BOTS="$cfg_val"
+    else
+      IGNORE_BOTS="$DEFAULT_IGNORE_BOTS"
+    fi
   fi
 }
 
@@ -646,7 +662,7 @@ build_prompt() {
   local comments_block="" comments_guidance=""
   if [[ -n "${PR_COMMENTS:-}" ]]; then
     comments_block=$'\nExisting PR comments and reviews:\n<<<\n'"${PR_COMMENTS}"$'\n>>>\n'
-    comments_guidance=$'\nWhen existing PR comments or reviews (from other AI reviewers or humans) are provided above, verify every claim independently against the diff. Include genuine unresolved issues evidenced by the diff under "## Risks" (list each problem once); ignore false positives, style nits, or points already resolved or contradicted by the diff or replies; put plausible concerns that depend on unseen code under "## Before merging". Still review the entire diff yourself for anything other reviewers missed.'
+    comments_guidance=$'\nWhen existing PR comments or reviews (from other AI reviewers or humans) are provided above, verify every claim independently against the diff. Include genuine unresolved issues evidenced by the diff under "## Risks" (list each problem once); when a finding is corroborated by an existing comment, append a brief tag like (also flagged by @author). Silently ignore false positives, style nits, or points already resolved or contradicted by the diff or replies. Put plausible concerns that depend on unseen or excluded code (including comments on excluded test files) under "## Before merging" (with (also flagged by @author) when applicable). Still review the entire diff yourself for anything other reviewers missed.'
   fi
   cat <<EOF
 You are a senior engineer reviewing a GitHub pull request. ${DIFF_WHERE}
@@ -813,11 +829,14 @@ show_report() {
     }
     function inline(s,   out, tok, inner, c) {
       out = ""
-      while (match(s, /`[^`]+`|\*\*[^*]+\*\*|\[Security\]/)) {
+      while (match(s, /`[^`]+`|\*\*[^*]+\*\*|\[Security\]|\([Aa]lso flagged by [^)]+\)/)) {
         tok = substr(s, RSTART, RLENGTH)
         out = out substr(s, 1, RSTART - 1)
         if (tok == "[Security]") {
           out = out BG_MAG " SECURITY " R
+        } else if (substr(tok, 1, 1) == "(") {
+          gsub(/ +/, R " " D, tok)
+          out = out D tok R
         } else if (substr(tok, 1, 1) == "`") {
           out = out CYN substr(tok, 2, length(tok) - 2) R
         } else {
@@ -1060,30 +1079,31 @@ _gh_fetch_pr_comments_raw() {
     --jq 'def clean: gsub("[\u001e\u001f]"; " ");
       (.data.repository.pullRequest // {}) as $pr |
       [
-        (($pr.reviewThreads.nodes // []) | to_entries[] | select(.value != null and .value.isResolved == false) |
+        (($pr.reviewThreads.nodes // []) | reverse | to_entries[] | select(.value != null and .value.isResolved == false) |
           .key as $tid | .value as $t |
           (($t.path // "(unknown)") + (if ($t.line // $t.originalLine) != null then ":" + (($t.line // $t.originalLine) | tostring) else "" end)) as $loc |
           (if $t.isOutdated then "1" else "0" end) as $out |
           (($t.comments.nodes // [])[] | select(. != null and .isMinimized != true and ((.body // "") | length > 0)) |
             ["T", ($tid | tostring), ($loc | clean), $out, ((.author.login // "ghost") | clean), ((.body // "") | clean)] | join("\u001f"))),
-        (($pr.reviews.nodes // [])[] | select(. != null and .state != "PENDING" and .state != "DISMISSED" and ((.body // "") | length > 0)) |
+        (($pr.reviews.nodes // []) | reverse | .[] | select(. != null and .state != "PENDING" and .state != "DISMISSED" and ((.body // "") | length > 0)) |
           ["R", ((.state // "COMMENTED") | clean), ((.author.login // "ghost") | clean), ((.body // "") | clean)] | join("\u001f")),
-        (($pr.comments.nodes // [])[] | select(. != null and .isMinimized != true and ((.body // "") | length > 0)) |
+        (($pr.comments.nodes // []) | reverse | .[] | select(. != null and .isMinimized != true and ((.body // "") | length > 0)) |
           ["C", ((.author.login // "ghost") | clean), ((.body // "") | clean)] | join("\u001f"))
       ] | join("\u001e")'
 }
 
 # Formats raw \x1e-separated, \x1f-delimited PR comment records from stdin
 # into compact Markdown, enforcing per-comment and total size budgets.
-# Writes stats "<threads>\x1f<reviews>\x1f<comments>\x1f<omitted>\x1f<truncated>" to $1.
+# Writes stats "<threads>\x1f<reviews>\x1f<comments>\x1f<omitted>\x1f<truncated>\x1f<authors>" to $1.
 format_pr_comments() {
   local stats_file="$1"
   local max_bytes="${2:-$MAX_COMMENTS_BYTES}"
   local max_item_chars="${3:-2000}"
+  local ignore_bots="${4-${IGNORE_BOTS:-}}"
   [[ "$max_bytes" =~ ^[0-9]+$ ]] && (( max_bytes > 0 )) || max_bytes=16000
   [[ "$max_item_chars" =~ ^[0-9]+$ ]] && (( max_item_chars > 0 )) || max_item_chars=2000
 
-  awk -v stats_file="$stats_file" -v max_bytes="$max_bytes" -v max_item="$max_item_chars" '
+  awk -v stats_file="$stats_file" -v max_bytes="$max_bytes" -v max_item="$max_item_chars" -v ignore_bots="$ignore_bots" '
     BEGIN {
       RS = "\x1e"
       FS = "\x1f"
@@ -1093,6 +1113,26 @@ format_pr_comments() {
       out = ""
       sec_t = 0; sec_r = 0; sec_c = 0
       stop = 0
+      n_authors = 0
+      n_ig = split(ignore_bots, raw_ig, /[, \t]+/)
+      for (k = 1; k <= n_ig; k++) {
+        tok = tolower(raw_ig[k])
+        sub(/^@/, "", tok)
+        sub(/\[bot\]$/, "", tok)
+        if (tok != "") ignored[tok] = 1
+      }
+    }
+    function is_ignored(author,   a) {
+      a = tolower(author)
+      sub(/^@/, "", a)
+      sub(/\[bot\]$/, "", a)
+      return (a in ignored)
+    }
+    function record_author(author) {
+      if (author != "" && !(author in seen_author)) {
+        seen_author[author] = 1
+        author_order[++n_authors] = "@" author
+      }
     }
     function strip_html_comments(s,   res, i, rest, j) {
       res = ""
@@ -1128,7 +1168,7 @@ format_pr_comments() {
       }
       return s
     }
-    function emit(header, entry, kind, tid,   chunk, avail, note_reserve) {
+    function emit(header, entry, kind, tid, author,   chunk, avail, note_reserve) {
       if (stop) {
         omitted += 1
         truncated = 1
@@ -1155,6 +1195,7 @@ format_pr_comments() {
           } else if (kind == "C") {
             n_comments += 1; sec_c = 1
           }
+          record_author(author)
           stop = 1
           return 1
         }
@@ -1173,12 +1214,15 @@ format_pr_comments() {
       } else if (kind == "C") {
         n_comments += 1; sec_c = 1
       }
+      record_author(author)
       return 1
     }
     {
       kind = $1
       if (kind == "T") {
-        tid = $2; loc = $3; is_out = $4; author = $5; body = clean_body($6)
+        tid = $2; loc = $3; is_out = $4; author = $5
+        if (is_ignored(author)) next
+        body = clean_body($6)
         if (body == "") next
         body = truncate_item(body)
         hdr = ""
@@ -1189,9 +1233,11 @@ format_pr_comments() {
         } else {
           entry = "  - Reply by @" author ":\n" indent_lines(body, "    ")
         }
-        emit(hdr, entry, "T", tid)
+        emit(hdr, entry, "T", tid, author)
       } else if (kind == "R") {
-        state = $2; author = $3; body = clean_body($4)
+        state = $2; author = $3
+        if (is_ignored(author)) next
+        body = clean_body($4)
         if (body == "") next
         body = truncate_item(body)
         hdr = ""
@@ -1200,9 +1246,11 @@ format_pr_comments() {
           hdr = hdr "### Review summaries\n"
         }
         entry = "- @" author " (" state "):\n" indent_lines(body, "  ")
-        emit(hdr, entry, "R", "")
+        emit(hdr, entry, "R", "", author)
       } else if (kind == "C") {
-        author = $2; body = clean_body($3)
+        author = $2
+        if (is_ignored(author)) next
+        body = clean_body($3)
         if (body == "") next
         body = truncate_item(body)
         hdr = ""
@@ -1211,7 +1259,7 @@ format_pr_comments() {
           hdr = hdr "### PR conversation comments\n"
         }
         entry = "- @" author ":\n" indent_lines(body, "  ")
-        emit(hdr, entry, "C", "")
+        emit(hdr, entry, "C", "", author)
       }
     }
     END {
@@ -1219,7 +1267,14 @@ format_pr_comments() {
         out = out "\n... (" omitted " more comment(s) omitted due to size limit)"
       }
       if (out != "") print out
-      printf "%d\x1f%d\x1f%d\x1f%d\x1f%d\n", n_threads, n_reviews, n_comments, omitted, truncated > stats_file
+      authors_str = ""
+      shown = (n_authors > 4) ? 4 : n_authors
+      for (k = 1; k <= shown; k++) {
+        if (k > 1) authors_str = authors_str ", "
+        authors_str = authors_str author_order[k]
+      }
+      if (n_authors > 4) authors_str = authors_str " +" (n_authors - 4) " more"
+      printf "%d\x1f%d\x1f%d\x1f%d\x1f%d\x1f%s\n", n_threads, n_reviews, n_comments, omitted, truncated, authors_str > stats_file
     }
   '
 }
@@ -1235,12 +1290,12 @@ _fetch_pr_context() {
       printf '0\n' >"$out_dir/comments.rc"
     else
       : >"$out_dir/comments.txt"
-      printf '0\x1f0\x1f0\x1f0\x1f0\n' >"$out_dir/comments.stats"
+      printf '0\x1f0\x1f0\x1f0\x1f0\x1f\n' >"$out_dir/comments.stats"
       printf '1\n' >"$out_dir/comments.rc"
     fi
   else
     : >"$out_dir/comments.txt"
-    printf '0\x1f0\x1f0\x1f0\x1f0\n' >"$out_dir/comments.stats"
+    printf '0\x1f0\x1f0\x1f0\x1f0\x1f\n' >"$out_dir/comments.stats"
     printf '0\n' >"$out_dir/comments.rc"
   fi
   gh pr diff "$PR_NUMBER" -R "$REPO_SLUG" | filter_diff "$skipped_file" >"$diff_file" || return 1
@@ -1318,6 +1373,7 @@ main() {
   set -- "${args[@]}"
   resolve_agent
   resolve_merge_comment
+  resolve_ignore_bots
 
   if [[ "$INBOX_ALL" == true && "${1:-}" != "inbox" ]]; then
     die "--all is only supported with 'prland inbox'."
@@ -1459,9 +1515,9 @@ main() {
       elif [[ "$comments_rc" != "0" ]]; then
         warn "Could not fetch existing PR comments — continuing without them."
       else
-        local c_threads=0 c_reviews=0 c_comments=0 c_omitted=0 c_truncated=0
+        local c_threads=0 c_reviews=0 c_comments=0 c_omitted=0 c_truncated=0 c_authors=""
         if [[ -s "$TMP_DIR/comments.stats" ]]; then
-          IFS="$sep" read -r c_threads c_reviews c_comments c_omitted c_truncated <"$TMP_DIR/comments.stats"
+          IFS="$sep" read -r c_threads c_reviews c_comments c_omitted c_truncated c_authors <"$TMP_DIR/comments.stats"
         fi
         [[ "$c_threads" =~ ^[0-9]+$ ]] || c_threads=0
         [[ "$c_reviews" =~ ^[0-9]+$ ]] || c_reviews=0
@@ -1482,6 +1538,9 @@ main() {
             [[ -n "$c_summary" ]] && c_summary+=", "
             c_summary+="$c_part"
           done
+          if [[ -n "$c_authors" ]]; then
+            c_summary+=" from $c_authors"
+          fi
           if (( c_omitted > 0 || c_truncated == 1 )); then
             c_summary+=" (trimmed)"
           fi

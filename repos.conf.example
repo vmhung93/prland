@@ -19,3 +19,8 @@ repo_4=${HOME}/code/repo_4|squash
 # Optional comment posted automatically after merging someone else's PR.
 # Supports {author} placeholder. Leave unset/empty to disable.
 # merge_comment=Thanks bro
+
+# Bots to ignore when pulling existing PR comments into review context
+# (space- or comma-separated logins; optional [bot] suffix ignored).
+# Set empty (ignore_bots=) to include all bots.
+# ignore_bots=vercel,netlify,codecov,coveralls,dependabot,renovate
