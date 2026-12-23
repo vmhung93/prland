@@ -8,10 +8,12 @@ Antigravity CLI (`agy`).
 prland service 123
 ```
 
-1. **Review:** fetches the PR diff, leaves out lock, generated, binary and unit test files, and
-   asks the AI reviewer for a short colored report: verdict and risk level, highlight
-   changes, risks (including security checks) tagged High / Medium / Low (each with the `path:line`, the
-   code that causes it and a fix), and what to check before merging.
+1. **Review:** fetches the PR diff, leaves out lock, generated, binary and unit test files, pulls
+   existing PR review threads, review summaries and conversation comments (such as feedback from other
+   AI code reviewers) as context to cross-check against the diff, and asks the AI reviewer for a short
+   colored report: verdict and risk level, highlight changes, risks (including security checks) tagged
+   High / Medium / Low (each with the `path:line`, the code that causes it and a fix), and what to
+   check before merging.
 2. **Merge readiness:** CI checks, merge conflicts, branch protection, existing reviews, and unresolved threads.
 3. **Decide:** approve and merge, just approve, or leave it for a reviewer (with optional configurable post-merge comment).
 4. **Clean up:** automatically deletes the merged remote branch when unprotected (unless `--keep-branch` is passed), and offers to delete the local branch.
@@ -85,6 +87,8 @@ prland --help
 
 `--include-tests` includes unit test files in the AI review (excluded by default to save tokens).
 
+`--no-comments` excludes existing PR comments and reviews from the AI review context.
+
 `--keep-branch` skips deleting the remote source branch after merging.
 
 `--skip-review` skips the AI review and goes straight to approve, then
@@ -92,10 +96,10 @@ merge (merge only for your own PR). It still shows merge readiness and asks
 once before approving and merging, and still runs branch cleanup. No AI CLI is
 needed in this mode.
 
-Reports are saved as `reports/<owner>_<repo>/<pr>-<sha>-<agent>[-<model>][-tests].md`
+Reports are saved as `reports/<owner>_<repo>/<pr>-<sha>-<agent>[-<model>][-tests][-nocomments].md`
 next to the script. If you run prland again on the same commit with the same
-agent, model, and `--include-tests` setting, it offers to reuse the saved report
-instead of running the review again.
+agent, model, `--include-tests` and `--no-comments` settings, it offers to reuse
+the saved report instead of running the review again.
 
 ## Environment variables
 
@@ -109,6 +113,7 @@ instead of running the review again.
 | `PR_REVIEW_CLAUDE_MODEL` | `PR_REVIEW_MODEL`, else Claude Code default | Model passed to `claude --model` |
 | `PR_REVIEW_AGY_MODEL` | Antigravity default | Model passed to `agy --model` |
 | `PR_REVIEW_MAX_DIFF_BYTES` | `400000` | Ask before reviewing larger diffs |
+| `PR_REVIEW_MAX_COMMENTS_BYTES` | `16000` | Max size of existing PR comments/reviews included in the AI review context |
 | `PR_REVIEW_PROTECTED` | `main master develop dev staging production release/* hotfix/* epic/*` | Branches never deleted |
 | `PR_REVIEW_EXCLUDE` | lock files, `*.min.js`, `dist/`, `build/`, … | Regex of paths left out of the review |
 | `PR_REVIEW_EXCLUDE_TESTS` | `tests/`, `__tests__/`, `*.test.*`, `*.spec.*`, `*_test.*`, `*Test.*`, … | Regex of unit test paths left out of the review by default |
@@ -125,7 +130,7 @@ instead of running the review again.
     `--dangerously-skip-permissions`.
 - Output without a `## Verdict` section (for example an `agy` error, which
   can still exit 0) is shown as an error and not saved.
-- The PR title, description and diff are marked as untrusted in the prompt.
+- The PR title, commit messages, description, existing PR comments and diff are marked as untrusted in the prompt.
 - Merging always asks first (and marking a draft PR ready asks first), and prland verifies that the PR
   head commit has not changed before approving or merging (`--match-head-commit`).
   After merging, unprotected remote source branches are deleted by default (pass `--keep-branch` to keep them),
