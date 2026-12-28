@@ -16,9 +16,13 @@ repo_4=${HOME}/code/repo_4|squash
 # Override per run with --agent, or with PR_REVIEW_AGENT.
 # agent=agy:gemini-4-hydrogen-high
 
-# Optional comment posted automatically after merging someone else's PR.
-# Supports {author} placeholder. Leave unset/empty to disable.
-# merge_comment=Thanks bro
+# Optional comment(s) posted automatically after merging someone else's PR.
+# Supports {author} and {icon} (random emoji) placeholders.
+# Repeat merge_comment= lines or separate with | to pick one at random.
+# Leave unset/empty to disable.
+# merge_comment=Thanks bro {icon}
+# merge_comment=LGTM {icon}
+# merge_comment=Nice work @{author} {icon}
 
 # Bots to ignore when pulling existing PR comments into review context
 # (space- or comma-separated logins; optional [bot] suffix ignored).

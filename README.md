@@ -55,8 +55,11 @@ admin=$HOME/admin-repo
 # AI reviewer for all repos: claude (default) | agy, with an optional :model
 agent=agy:gemini-4-hydrogen-high
 
-# Optional comment posted after merging someone else's PR (supports {author})
-merge_comment=Thanks bro
+# Optional comment(s) posted after merging someone else's PR (supports {author}, {icon}).
+# Repeat merge_comment= or separate with | to pick one at random.
+merge_comment=Thanks bro {icon}
+merge_comment=LGTM {icon}
+merge_comment=Nice work @{author} {icon}
 
 # Bots ignored when pulling PR comments (default: deploy/dep bots; set empty to disable)
 ignore_bots=vercel,netlify,codecov,coveralls,dependabot,renovate
@@ -112,7 +115,7 @@ the saved report instead of running the review again.
 | `PR_REVIEW_CONFIG` | see above | Config file path |
 | `PR_REVIEW_REPORT_DIR` | `reports/` next to the script | Where reports are saved |
 | `PR_REVIEW_MERGE_METHOD` | `merge` | Default merge method |
-| `PR_REVIEW_MERGE_COMMENT` | `merge_comment=` in config, else empty | Comment posted after merging others' PRs (supports `{author}`) |
+| `PR_REVIEW_MERGE_COMMENT` | `merge_comment=` in config, else empty | Comment(s) posted after merging others' PRs (supports `{author}`, `{icon}`; separate with `\|` or newlines to pick randomly) |
 | `PR_REVIEW_AGENT` | `agent=` in config, else `claude` | AI reviewer: `claude` \| `agy`, optional `:model` |
 | `PR_REVIEW_CLAUDE_MODEL` | `PR_REVIEW_MODEL`, else Claude Code default | Model passed to `claude --model` |
 | `PR_REVIEW_AGY_MODEL` | Antigravity default | Model passed to `agy --model` |

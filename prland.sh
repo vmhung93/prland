@@ -25,7 +25,8 @@
 #   repo_2=~/code/repo_2|squash
 #   repo_3=$HOME/repo_3                  (leading ~, $HOME or ${HOME} expand)
 #   agent=agy:gemini-4-hydrogen-high     reviewer for all repos (default: claude)
-#   merge_comment=Thanks bro             comment posted after merging others' PRs
+#   merge_comment=Thanks bro {icon}      comment posted after merging others' PRs ({author}, {icon};
+#                                        repeat or separate with | to pick one at random)
 #   ignore_bots=vercel,codecov           bots ignored in PR comments (default: deploy/dep bots)
 #
 # Reviewer choice: --agent, else PR_REVIEW_AGENT, else agent= in the config.
@@ -50,7 +51,8 @@ else
 fi
 REPORT_DIR="${PR_REVIEW_REPORT_DIR:-$SCRIPT_DIR/reports}"
 DEFAULT_MERGE_METHOD="${PR_REVIEW_MERGE_METHOD:-merge}"
-MERGE_COMMENT="${PR_REVIEW_MERGE_COMMENT:-}"
+MERGE_COMMENTS=()
+MERGE_COMMENT_ICONS=(🚀 🎉 🙌 👏 🔥 💯 ✨ 🤝 ❤️ 👍)
 # AI reviewer models when the agent spec has no ":model" (empty = CLI default).
 CLAUDE_MODEL="${PR_REVIEW_CLAUDE_MODEL:-${PR_REVIEW_MODEL:-}}"
 AGY_MODEL="${PR_REVIEW_AGY_MODEL:-}"                # see: agy models
@@ -536,10 +538,110 @@ config_lookup_by_slug() {
   return 1
 }
 
+_append_merge_comments() {
+  local raw="${1-}" line part item rest
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    rest="$line"
+    while :; do
+      if [[ "$rest" == *"|"* ]]; then
+        part="${rest%%|*}"
+        rest="${rest#*|}"
+        item="$(trim "$part")"
+        [[ -n "$item" ]] && MERGE_COMMENTS+=("$item")
+      else
+        item="$(trim "$rest")"
+        [[ -n "$item" ]] && MERGE_COMMENTS+=("$item")
+        break
+      fi
+    done
+  done <<<"$raw"
+}
+
 resolve_merge_comment() {
-  if [[ -z "${PR_REVIEW_MERGE_COMMENT+x}" ]]; then
-    MERGE_COMMENT="$(config_setting merge_comment || true)"
+  MERGE_COMMENTS=()
+  if [[ -n "${PR_REVIEW_MERGE_COMMENT+x}" ]]; then
+    _append_merge_comments "$PR_REVIEW_MERGE_COMMENT"
+  elif [[ -f "$CONFIG_FILE" ]]; then
+    local key value
+    while IFS='=' read -r key value || [[ -n "$key" ]]; do
+      key="$(trim "$key")"
+      if [[ "$key" == "merge_comment" ]]; then
+        _append_merge_comments "$value"
+      fi
+    done <"$CONFIG_FILE"
   fi
+}
+
+pick_merge_comment() {
+  local -a pool=()
+  if (( $# > 0 )); then
+    pool=("$@")
+  elif (( ${#MERGE_COMMENTS[@]} > 0 )); then
+    pool=("${MERGE_COMMENTS[@]}")
+  fi
+  (( ${#pool[@]} > 0 )) || return 0
+  local rnd="${SRANDOM:-$RANDOM}"
+  printf '%s' "${pool[rnd % ${#pool[@]}]}"
+}
+
+pick_merge_comment_icon() {
+  (( ${#MERGE_COMMENT_ICONS[@]} > 0 )) || return 0
+  local rnd="${SRANDOM:-$RANDOM}"
+  printf '%s' "${MERGE_COMMENT_ICONS[rnd % ${#MERGE_COMMENT_ICONS[@]}]}"
+}
+
+render_merge_comment() {
+  local template="$1" author="$2"
+  local out="" rest="$template" before_a before_i icon="" icon_picked=false
+  local had_empty_icon=false has_a has_i tok
+
+  # Single-pass non-re-scanning replacement avoids Bash 5.2 patsub_replacement
+  # (& / \) and prevents placeholder injection across {author} and {icon}.
+  while :; do
+    has_a=false; has_i=false
+    [[ "$rest" == *"{author}"* ]] && has_a=true
+    [[ "$rest" == *"{icon}"* ]] && has_i=true
+    [[ "$has_a" == true || "$has_i" == true ]] || break
+
+    if [[ "$has_a" == true && "$has_i" == true ]]; then
+      before_a="${rest%%\{author\}*}"
+      before_i="${rest%%\{icon\}*}"
+      if (( ${#before_a} <= ${#before_i} )); then
+        tok="author"
+      else
+        tok="icon"
+      fi
+    elif [[ "$has_a" == true ]]; then
+      tok="author"
+    else
+      tok="icon"
+    fi
+
+    if [[ "$tok" == "author" ]]; then
+      before_a="${rest%%\{author\}*}"
+      rest="${rest#*\{author\}}"
+      out+="${before_a}${author}"
+    else
+      if [[ "$icon_picked" == false ]]; then
+        icon="$(pick_merge_comment_icon)"
+        icon_picked=true
+      fi
+      before_i="${rest%%\{icon\}*}"
+      rest="${rest#*\{icon\}}"
+      if [[ -z "$icon" ]]; then
+        had_empty_icon=true
+        if [[ "${out}${before_i}" == *" " && "$rest" == " "* ]]; then
+          rest="${rest# }"
+        fi
+      fi
+      out+="${before_i}${icon}"
+    fi
+  done
+
+  local body="${out}${rest}"
+  [[ "$had_empty_icon" == true ]] && body="$(trim "$body")"
+  printf '%s' "$body"
 }
 
 resolve_ignore_bots() {
@@ -1698,12 +1800,16 @@ main() {
   fi
   ok "Merged PR #$PR_NUMBER into $PR_BASE in $(format_ds "$LAST_SPIN_DS")."
 
-  if [[ -n "$MERGE_COMMENT" && "$own_pr" == false ]]; then
-    local comment_body="${MERGE_COMMENT//\{author\}/$PR_AUTHOR}"
-    if spin "Posting merge comment…" gh pr comment "$PR_NUMBER" -R "$REPO_SLUG" --body "$comment_body" >/dev/null 2>&1; then
-      ok "Commented on PR #$PR_NUMBER: $comment_body"
-    else
-      warn "Could not post merge comment."
+  if (( ${#MERGE_COMMENTS[@]} > 0 )) && [[ "$own_pr" == false ]]; then
+    local comment_template comment_body
+    comment_template="$(pick_merge_comment)"
+    comment_body="$(render_merge_comment "$comment_template" "$PR_AUTHOR")"
+    if [[ -n "$comment_body" ]]; then
+      if spin "Posting merge comment…" gh pr comment "$PR_NUMBER" -R "$REPO_SLUG" --body "$comment_body" >/dev/null 2>&1; then
+        ok "Commented on PR #$PR_NUMBER: $comment_body"
+      else
+        warn "Could not post merge comment."
+      fi
     fi
   fi
 
